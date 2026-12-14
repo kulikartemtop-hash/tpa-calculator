@@ -2043,7 +2043,7 @@
 
             var DEFAULT_MATERIALS = ['ПВХ серый', 'ПВХ коричневый', 'АБС', 'PP'];
             var APP_VERSION = '2.0.0';
-            var DEFAULT_REPO = 'kulikartemtop-hash/tpa-calculator';
+            var DEFAULT_REPO = 'kulikartemtop-hash/tpa-calculator-android';
             var SKIPPED_VER_KEY = 'tpa_skipped_version';
 
             var state = {
@@ -2096,18 +2096,84 @@
             function loadState() {
                 try {
                     var raw = safeGetItem(STORAGE_KEY);
+                    if (!raw && window.TpaAndroid && typeof window.TpaAndroid.getLegacyState === 'function') {
+                        var legacyText = window.TpaAndroid.getLegacyState();
+                        if (legacyText) {
+                            var legacy = JSON.parse(legacyText);
+                            var legacyMachines = [];
+                            var legacyData = JSON.parse(legacy.data || '[]');
+                            var legacyCollapsed = JSON.parse(legacy.collapsed || '{}');
+                            var legacyHistory = JSON.parse(legacy.history || '[]');
+                            var legacyTemplates = JSON.parse(legacy.templates || '[]');
+                            var partPresets = [];
+                            state.machines = DEFAULT_MACHINES.slice();
+                            state.materials = DEFAULT_MATERIALS.slice();
+                            state.records = {};
+                            for (var i = 0; i < state.machines.length; i++) {
+                                var machine = state.machines[i];
+                                var oldMachine = legacyData[i] || {};
+                                var oldParts = Array.isArray(oldMachine.parts) ? oldMachine.parts : [];
+                                var oldPart = oldParts[0] || oldMachine;
+                                var material = oldPart.material || DEFAULT_MATERIALS[0];
+                                if (material && state.materials.indexOf(material) === -1) state.materials.push(material);
+                                state.records[machine] = {
+                                    active: oldMachine.enabled !== false,
+                                    expanded: !!legacyCollapsed[machine],
+                                    mat: material,
+                                    perBox: oldPart.perBox || '',
+                                    boxes: oldPart.boxes || '',
+                                    defect: oldPart.defect || '',
+                                    weight: oldPart.weight || '',
+                                    batchPrev: oldPart.batchTotal || ''
+                                };
+                                for (var p = 1; p < oldParts.length; p++) {
+                                    var extra = oldParts[p];
+                                    partPresets.push({
+                                        name: machine + ' · ' + (extra.name || ('Деталь ' + (p + 1))),
+                                        mat: extra.material || material,
+                                        weight: extra.weight || '',
+                                        perBox: extra.perBox || ''
+                                    });
+                                }
+                            }
+                            legacyTemplates.forEach(function (t) {
+                                state.presets.push({ name: t.name || 'Шаблон', mat: t.material || t.mat || DEFAULT_MATERIALS[0], weight: t.weight || '', perBox: t.perBox || '' });
+                            });
+                            state.presets = state.presets.concat(partPresets);
+                            state.history = legacyHistory.map(function (entry) {
+                                var entries = Array.isArray(entry.entries) ? entry.entries : [];
+                                var lines = ['📊 ОТЧЁТ СМЕНЫ', entry.date || ''];
+                                entries.forEach(function (e) {
+                                    lines.push('🏭 ' + (e.tpa || 'ТПА') + ' · ' + (e.partName || 'Деталь'));
+                                    lines.push('Материал: ' + (e.material || ''));
+                                    lines.push('Годные: ' + (e.good || 0) + ' шт · брак: ' + (e.defect || 0) + ' шт');
+                                    lines.push('Вес: ' + (e.weight || 0) + ' г');
+                                });
+                                return { date: entry.date || '', activeCount: entries.length, rawKg: 0, text: lines.join('\n') };
+                            });
+                            state.legacyBackup = legacy;
+                            state.updateSettings.autoCheck = true;
+                            state.updateSettings.repo = DEFAULT_REPO;
+                            raw = JSON.stringify({ migrated: true });
+                        }
+                    }
                     if (raw) {
                         var parsed = JSON.parse(raw);
                         if (parsed && typeof parsed === 'object') {
+                            if (parsed.migrated) {
+                                // State was populated from the legacy Android store above.
+                            } else {
                             if (Array.isArray(parsed.machines) && parsed.machines.length > 0) state.machines = parsed.machines;
                             if (Array.isArray(parsed.materials) && parsed.materials.length > 0) state.materials = parsed.materials;
                             if (parsed.records && typeof parsed.records === 'object') state.records = parsed.records;
                             if (Array.isArray(parsed.presets)) state.presets = parsed.presets;
                             if (Array.isArray(parsed.history)) state.history = parsed.history;
+                            if (parsed.legacyBackup) state.legacyBackup = parsed.legacyBackup;
                             if (parsed.updateSettings && typeof parsed.updateSettings === 'object') {
                                 state.updateSettings.autoCheck = parsed.updateSettings.autoCheck !== false;
                                 if (parsed.updateSettings.repo) state.updateSettings.repo = String(parsed.updateSettings.repo);
                                 if (parsed.updateSettings.lastChecked) state.updateSettings.lastChecked = String(parsed.updateSettings.lastChecked);
+                            }
                             }
                         }
                     }
@@ -2125,6 +2191,7 @@
                         records: state.records,
                         presets: state.presets,
                         history: state.history,
+                        legacyBackup: state.legacyBackup || null,
                         updateSettings: state.updateSettings
                     }));
                 } catch (e) {}
@@ -3395,7 +3462,11 @@
                 document.getElementById('btn-update-download').addEventListener('click', function () {
                     if (!latestReleaseCache || !latestReleaseCache.downloadUrl) return;
                     showToast('Открытие загрузки обновления...');
-                    window.open(latestReleaseCache.downloadUrl, '_blank');
+                    if (window.TpaAndroid && typeof window.TpaAndroid.downloadApk === 'function') {
+                        window.TpaAndroid.downloadApk(latestReleaseCache.downloadUrl);
+                    } else {
+                        window.open(latestReleaseCache.downloadUrl, '_blank');
+                    }
                     closeModal('modal-update');
                 });
 
